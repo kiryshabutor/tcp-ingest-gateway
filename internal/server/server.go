@@ -3,13 +3,22 @@ package server
 import (
 	"encoding/binary"
 	"fmt"
-	"io"
 	"math"
 	"net"
+	"sync"
 
 	"injest-gateway-TCP/internal/kafka"
 	"injest-gateway-TCP/internal/protocol"
 )
+
+const bufferSize = 4096
+
+var bufferPool = sync.Pool{
+	New: func() interface{} {
+		buf := make([]byte, bufferSize)
+		return &buf
+	},
+}
 
 func StartServer() {
 	listener, err := net.Listen("tcp", ":8080")
@@ -32,48 +41,101 @@ func handleConnection(conn net.Conn) {
 	defer conn.Close()
 	fmt.Println("SERVER: New connection accepted")
 
-	header := make([]byte, 1)
+	bufPtr := bufferPool.Get().(*[]byte)
+	defer bufferPool.Put(bufPtr)
+
+	buf := *bufPtr
+	head, tail := 0, 0
 
 	for {
-
-		if _, err := io.ReadFull(conn, header); err != nil {
-			if err != io.EOF {
-				fmt.Printf("Read error: %v\n", err)
+		if tail == cap(buf) {
+			if head > 0 {
+				copy(buf, buf[head:tail])
+				tail -= head
+				head = 0
+			} else {
+				fmt.Println("SERVER: Packet too large, closing connection")
+				return
 			}
-			return // Разрыв соединения
 		}
 
-		opCode := header[0]
-
-		switch opCode {
-		case protocol.OpCodeHeartbeat:
-			processHeartbeat(conn)
-		case protocol.OpCodeAlarm:
-			processAlarm(conn)
-		case protocol.OpCodeStatus:
-			processStatus(conn)
-		default:
-			fmt.Printf("SERVER: Unknown OpCode: 0x%x\n", opCode)
+		n, err := conn.Read(buf[tail:cap(buf)])
+		if err != nil {
 			return
+		}
+		tail += n
+
+		for {
+			data := buf[head:tail]
+			if len(data) == 0 {
+				break
+			}
+
+			packetLen := getPacketLength(data)
+			if packetLen == 0 {
+				fmt.Printf("SERVER: Unknown OpCode or insufficient data: 0x%x\n", data[0])
+				return
+			}
+
+			if len(data) < packetLen {
+				break
+			}
+
+			fullPacket := data[:packetLen]
+			processPacket(fullPacket)
+			head += packetLen
+		}
+
+		if head == tail {
+			head = 0
+			tail = 0
 		}
 	}
 }
 
-func processHeartbeat(r io.Reader) {
-	buf := make([]byte, 13)
-	if _, err := io.ReadFull(r, buf); err != nil {
+func getPacketLength(data []byte) int {
+	if len(data) < 1 {
+		return 0
+	}
+	switch data[0] {
+	case protocol.OpCodeHeartbeat:
+		return 1 + 13 // OpCode + DeviceID(4) + Lat(4) + Lon(4) + Battery(1)
+	case protocol.OpCodeAlarm:
+		return 1 + 5 // OpCode + DeviceID(4) + ErrorCode(1)
+	case protocol.OpCodeStatus:
+		return 1 + 7 // OpCode + DeviceID(4) + Firmware(2) + Signal(1)
+	default:
+		return 0
+	}
+}
+
+func processPacket(packet []byte) {
+	if len(packet) < 1 {
 		return
 	}
+	opCode := packet[0]
+	payload := packet[1:]
 
-	deviceID := binary.BigEndian.Uint32(buf[0:4])
+	switch opCode {
+	case protocol.OpCodeHeartbeat:
+		processHeartbeat(payload)
+	case protocol.OpCodeAlarm:
+		processAlarm(payload)
+	case protocol.OpCodeStatus:
+		processStatus(payload)
+	}
+}
 
-	latBits := binary.BigEndian.Uint32(buf[4:8])
+func processHeartbeat(data []byte) {
+	if len(data) < 13 {
+		return
+	}
+	deviceID := binary.BigEndian.Uint32(data[0:4])
+	latBits := binary.BigEndian.Uint32(data[4:8])
 	lat := math.Float32frombits(latBits)
-
-	lonBits := binary.BigEndian.Uint32(buf[8:12])
+	lonBits := binary.BigEndian.Uint32(data[8:12])
 	lon := math.Float32frombits(lonBits)
-
-	battery := buf[12]
+	battery := data[12]
 
 	payload := protocol.HeartbeatPayload{
 		DeviceID: deviceID,
@@ -84,14 +146,12 @@ func processHeartbeat(r io.Reader) {
 	kafka.SendToKafka("heartbeat", payload)
 }
 
-func processAlarm(r io.Reader) {
-	buf := make([]byte, 5)
-	if _, err := io.ReadFull(r, buf); err != nil {
+func processAlarm(data []byte) {
+	if len(data) < 5 {
 		return
 	}
-
-	deviceID := binary.BigEndian.Uint32(buf[0:4])
-	errorCode := buf[4]
+	deviceID := binary.BigEndian.Uint32(data[0:4])
+	errorCode := data[4]
 
 	payload := protocol.AlarmPayload{
 		DeviceID:  deviceID,
@@ -100,15 +160,13 @@ func processAlarm(r io.Reader) {
 	kafka.SendToKafka("alarm", payload)
 }
 
-func processStatus(r io.Reader) {
-	buf := make([]byte, 7)
-	if _, err := io.ReadFull(r, buf); err != nil {
+func processStatus(data []byte) {
+	if len(data) < 7 {
 		return
 	}
-
-	deviceID := binary.BigEndian.Uint32(buf[0:4])
-	firmware := binary.BigEndian.Uint16(buf[4:6])
-	signal := buf[6]
+	deviceID := binary.BigEndian.Uint32(data[0:4])
+	firmware := binary.BigEndian.Uint16(data[4:6])
+	signal := data[6]
 
 	payload := protocol.StatusPayload{
 		DeviceID:       deviceID,
