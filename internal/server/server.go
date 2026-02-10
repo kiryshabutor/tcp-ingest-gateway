@@ -137,13 +137,7 @@ func processHeartbeat(data []byte) {
 	lon := math.Float32frombits(lonBits)
 	battery := data[12]
 
-	payload := protocol.HeartbeatPayload{
-		DeviceID: deviceID,
-		Lat:      lat,
-		Lon:      lon,
-		Battery:  battery,
-	}
-	kafka.SendToKafka("heartbeat", payload)
+	kafka.SendHeartbeat(deviceID, lat, lon, battery)
 }
 
 func processAlarm(data []byte) {
@@ -153,11 +147,7 @@ func processAlarm(data []byte) {
 	deviceID := binary.BigEndian.Uint32(data[0:4])
 	errorCode := data[4]
 
-	payload := protocol.AlarmPayload{
-		DeviceID:  deviceID,
-		ErrorCode: errorCode,
-	}
-	kafka.SendToKafka("alarm", payload)
+	kafka.SendAlarm(deviceID, errorCode)
 }
 
 func processStatus(data []byte) {
@@ -168,10 +158,5 @@ func processStatus(data []byte) {
 	firmware := binary.BigEndian.Uint16(data[4:6])
 	signal := data[6]
 
-	payload := protocol.StatusPayload{
-		DeviceID:       deviceID,
-		FirmwareVer:    firmware,
-		SignalStrength: signal,
-	}
-	kafka.SendToKafka("status", payload)
+	kafka.SendStatus(deviceID, firmware, signal)
 }
