@@ -1,17 +1,13 @@
 package main
 
 import (
-	"time"
-
 	"injest-gateway-TCP/internal/client"
+	"injest-gateway-TCP/internal/kafka"
 	"injest-gateway-TCP/internal/server"
 )
 
 func main() {
-
-	go server.StartServer()
-
-	client.SimulateScooter()
-
-	time.Sleep(2 * time.Second)
+	producer := kafka.NewProducer("scooter-events")
+	go client.SimulateScooter()
+	server.StartServer(producer)
 }

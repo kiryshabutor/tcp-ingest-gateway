@@ -13,6 +13,8 @@ import (
 
 const bufferSize = 4096
 
+var producer *kafka.Producer
+
 var bufferPool = sync.Pool{
 	New: func() interface{} {
 		buf := make([]byte, bufferSize)
@@ -20,7 +22,9 @@ var bufferPool = sync.Pool{
 	},
 }
 
-func StartServer() {
+func StartServer(p *kafka.Producer) {
+	producer = p
+
 	listener, err := net.Listen("tcp", ":8080")
 	if err != nil {
 		panic(err)
@@ -137,7 +141,7 @@ func processHeartbeat(data []byte) {
 	lon := math.Float32frombits(lonBits)
 	battery := data[12]
 
-	kafka.SendHeartbeat(deviceID, lat, lon, battery)
+	producer.SendHeartbeat(deviceID, lat, lon, battery)
 }
 
 func processAlarm(data []byte) {
@@ -147,7 +151,7 @@ func processAlarm(data []byte) {
 	deviceID := binary.BigEndian.Uint32(data[0:4])
 	errorCode := data[4]
 
-	kafka.SendAlarm(deviceID, errorCode)
+	producer.SendAlarm(deviceID, errorCode)
 }
 
 func processStatus(data []byte) {
@@ -158,5 +162,5 @@ func processStatus(data []byte) {
 	firmware := binary.BigEndian.Uint16(data[4:6])
 	signal := data[6]
 
-	kafka.SendStatus(deviceID, firmware, signal)
+	producer.SendStatus(deviceID, firmware, signal)
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"log"
 	"net"
 	"time"
 
@@ -20,31 +21,36 @@ func SimulateScooter() {
 	fmt.Println("CLIENT: Connected to Gateway")
 
 	// 1. Отправляем HEARTBEAT
+	for i := 0; i < 10; i++ {
+		log.Printf("CLIENT: Iteration %d", i)
+		buf := new(bytes.Buffer)
+		buf.WriteByte(protocol.OpCodeHeartbeat)             // OpCode
+		binary.Write(buf, binary.BigEndian, uint32(12345))  // ID
+		binary.Write(buf, binary.BigEndian, float32(55.75)) // Lat
+		binary.Write(buf, binary.BigEndian, float32(37.61)) // Lon
+		buf.WriteByte(88)                                   // Battery
+		conn.Write(buf.Bytes())
+		log.Println("CLIENT: Heartbeat sent successfully")
 
-	buf := new(bytes.Buffer)
-	buf.WriteByte(protocol.OpCodeHeartbeat)             // OpCode
-	binary.Write(buf, binary.BigEndian, uint32(12345))  // ID
-	binary.Write(buf, binary.BigEndian, float32(55.75)) // Lat
-	binary.Write(buf, binary.BigEndian, float32(37.61)) // Lon
-	buf.WriteByte(88)                                   // Battery
-	conn.Write(buf.Bytes())
-	time.Sleep(500 * time.Millisecond)
+		// 2. Отправляем ALARM (Тревога!)
 
-	// 2. Отправляем ALARM (Тревога!)
+		buf.Reset()
+		buf.WriteByte(protocol.OpCodeAlarm)
+		binary.Write(buf, binary.BigEndian, uint32(12345))
+		buf.WriteByte(99)
+		conn.Write(buf.Bytes())
+		log.Println("CLIENT: Alarm sent successfully")
 
-	buf.Reset()
-	buf.WriteByte(protocol.OpCodeAlarm)
-	binary.Write(buf, binary.BigEndian, uint32(12345))
-	buf.WriteByte(99)
-	conn.Write(buf.Bytes())
-	time.Sleep(500 * time.Millisecond)
+		// 3. Отправляем STATUS
 
-	// 3. Отправляем STATUS
+		buf.Reset()
+		buf.WriteByte(protocol.OpCodeStatus)
+		binary.Write(buf, binary.BigEndian, uint32(12345))
+		binary.Write(buf, binary.BigEndian, uint16(204))
+		buf.WriteByte(15)
+		conn.Write(buf.Bytes())
+		log.Println("CLIENT: Status sent successfully")
 
-	buf.Reset()
-	buf.WriteByte(protocol.OpCodeStatus)
-	binary.Write(buf, binary.BigEndian, uint32(12345))
-	binary.Write(buf, binary.BigEndian, uint16(204))
-	buf.WriteByte(15)
-	conn.Write(buf.Bytes())
+		time.Sleep(300 * time.Millisecond)
+	}
 }
